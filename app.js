@@ -122,6 +122,7 @@ const ROUTES = {
 function renderNav(cur) {
   const items = Object.entries(ROUTES).filter(([k, r]) => (!r.staff || isStaff()) && (!r.admin || isAdmin()) && (!S.cmsNav.length || S.cmsNav.find(n => n.route_key === k)?.visible !== false));
   $('#nav').innerHTML = items.map(([k, r]) => { const n = S.cmsNav.find(x => x.route_key === k); const label = n?.label || r.label; const href = n?.href || '#/' + k; return `<a href="${esc(href)}" class="${k === cur ? 'on' : ''}">${esc(label)}</a>`; }).join('');
+  if (S.cmsPages.length) $('#nav').innerHTML += S.cmsPages.filter(p=>p.published).map(p=>`<a href="#/page-${encodeURIComponent(p.slug)}" class="${cur === 'page-'+p.slug ? 'on' : ''}">${esc(p.title)}</a>`).join('');
   if (S.cmsBrand) { const b = S.cmsBrand; $('.brand').innerHTML = `${b.logo_url ? `<img src="${esc(b.logo_url)}" alt="" style="width:30px;height:30px;object-fit:contain">` : '<span class="logo">📚</span>'}<span>${esc(b.site_name || 'Bibliothèque CFPE')}</span>`; document.title = b.site_name || 'Bibliothèque CFPE'; document.documentElement.style.setProperty('--navy', b.primary_color || '#1F3864'); document.documentElement.style.setProperty('--blue', b.accent_color || '#2E75B6'); document.documentElement.style.setProperty('--bg', b.background_color || '#F4F6FA'); }
   $('#who').innerHTML = `<span class="name">${esc(S.profile.full_name || S.profile.email)}${isStaff() ? ' · ' + esc(L.role[S.profile.role]) : ''}</span><button class="sm" data-act="logout">Déconnexion</button>`;
 }
@@ -140,7 +141,13 @@ async function route() {
   const { name, params } = parseHash();
   let key = name || (isStaff() ? 'tableau' : 'catalogue');
   const r = ROUTES[key];
-  if (!r || (r.staff && !isStaff()) || (r.admin && !isAdmin())) key = 'catalogue';
+  if (key.startsWith('page-')) {
+    const slug = decodeURIComponent(key.slice(5));
+    const page = S.cmsPages.find(p=>p.slug===slug && p.published);
+    if (page) { top.hidden = false; renderNav(key); app(`<h1>${esc(page.title)}</h1><div class="card cms-page-content">${esc(page.content).replace(/\\n/g,'<br>')}</div>`); return; }
+    key = 'catalogue';
+  }
+  if (!ROUTES[key] || (r?.staff && !isStaff()) || (r?.admin && !isAdmin())) key = 'catalogue';
   renderNav(key);
   app('<p class="center muted">Chargement…</p>');
   try { await ROUTES[key].fn(params); } catch (e) { app(`<div class="banner err">${esc(frErr(e.message))}</div>`); }
@@ -295,8 +302,10 @@ const RULES = [
     [15, "Les utilisateurs de la bibliothèque sont chargés, sous la gestion et l’organisation des personnes chargées de l’organisation de la bibliothèque, de l'application du présent règlement dont un exemplaire est affiché en permanence dans la bibliothèque."]]]
 ];
 const rulesHtml = () => {
-  const rows = S.cmsRules.length ? S.cmsRules : RULES.flatMap(([section, arts]) => arts.map(([number, content], i) => ({ section_title: section, article_number: number, content, sort_order: number * 10 })));
-  let last = null; return rows.slice().sort((a,b)=>a.sort_order-b.sort_order).map(r => `${r.section_title !== last ? `<h2 class="rs">${esc(r.section_title)}</h2>` : ''}<div class="art"><b>Art. ${r.article_number}</b><p>${esc(r.content)}</p></div>`).map((html,i)=>{ const rows2=rows.slice().sort((a,b)=>a.sort_order-b.sort_order); if(i===0)return html; return html; }).join('');
+  const rows = (S.cmsRules.length ? S.cmsRules : RULES.flatMap(([section, arts]) => arts.map(([number, content]) => ({ section_title: section, article_number: number, content, sort_order: number * 10 })))).slice().sort((a,b)=>a.sort_order-b.sort_order);
+  let last = null, html = '';
+  for (const r of rows) { if (r.section_title !== last) { html += `<h2 class="rs">${esc(r.section_title)}</h2>`; last = r.section_title; } html += `<div class="art"><b>Art. ${r.article_number}</b><p>${esc(r.content)}</p></div>`; }
+  return html;
 };
 const needsRules = () => S.profile && 'rules_version' in S.profile && S.settings.rules_version != null && (S.profile.rules_version || 0) < S.settings.rules_version;
 
