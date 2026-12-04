@@ -279,7 +279,7 @@ const RULES = [
     [4, "Tout prêt se fait sous la responsabilité de l'emprunteur. En coordination avec les personnes de l’organisation et la gestion de la bibliothèque."],
     [5, "Les ouvrages et documents de la bibliothèque peuvent être prêtée à domicile sous la responsabilité de l'emprunteur."],
     [6, "L'emprunteur peut emprunter 3 documents à la fois pour une durée de 3 semaines. Le prêt peut être prolongé 1 fois pour 3 semaines à condition que les documents n'aient pas été réservés par un autre usager."],
-    [7, "L'emprunteur peut communiquer ses demandes aux personnes chargées de l’organisation de la bibliothèque par le bais d’un document Drive contient tous les ouvrages existant dans la bibliothèque en renseignant les informations nécessaires sur le Drive."]]],
+    [7, "L'emprunteur effectue ses demandes (recherche, réservation, prolongation) directement sur le site de la bibliothèque, après y avoir créé son compte. Les collaborateurs disposant d'une adresse e-mail professionnelle @fmps.ma accèdent au site en tant qu'emprunteurs, après confirmation de leur adresse e-mail."]]],
   ['III. Recommandations et interdictions', [
     [8, "II est demandé à l’usager de prendre soin des documents empruntés et du matériel mis à leur disposition."],
     [9, "En cas de retard dans la restitution des documents empruntés, l'emprunteur ne pourra plus emprunter de documents qu’après 3 semaines de suspension."],
