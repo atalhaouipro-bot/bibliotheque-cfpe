@@ -10,7 +10,7 @@ const L = {
   res: { waiting: 'En attente', ready: 'Prête à retirer', fulfilled: 'Retirée', cancelled: 'Annulée', expired: 'Expirée' },
   role: { member: 'Emprunteur', librarian: 'Bibliothécaire', admin: 'Administrateur' },
   acct: { pending: 'En attente', active: 'Actif', rejected: 'Refusé' },
-  act: { loan: 'Prêt', return: 'Retour', extend: 'Prolongation', reserve: 'Réservation', cancel_reservation: 'Annulation de réservation', expire_holds: 'Réservations expirées', copy_status: 'État d’un exemplaire', add_copy: 'Exemplaire ajouté', member_status: 'Compte emprunteur', member_role: 'Rôle', clear_suspension: 'Suspension levée' }
+  act: { loan: 'Prêt', return: 'Retour', extend: 'Prolongation', reserve: 'Réservation', cancel_reservation: 'Annulation de réservation', expire_holds: 'Réservations expirées', copy_status: 'État d’un exemplaire', add_copy: 'Exemplaire ajouté', member_status: 'Compte emprunteur', member_role: 'Rôle', clear_suspension: 'Suspension levée', accept_rules: 'Règlement accepté' }
 };
 const PREFIX = { 'Livre': 'LIV', 'Revue': 'REV', 'Livret / fiche pédagogique': 'LPE' };
 
@@ -49,7 +49,7 @@ async function rpc(name, args) { const { data, error } = await S.sb.rpc(name, ar
 async function q(promise) { const { data, error } = await promise; if (error) throw error; return data; }
 async function act(btn, fn, ok) {
   if (btn) btn.disabled = true;
-  try { const r = await fn(); if (ok) toast(typeof ok === 'function' ? ok(r) : ok); return r === undefined ? true : r; }
+  try { const r = await fn(); if (ok) toast(typeof ok === 'function' ? ok(r) : ok); return true; }
   catch (e) { toast(frErr(e.message), 'err'); return false; }
   finally { if (btn) btn.disabled = false; }
 }
@@ -108,6 +108,7 @@ const ROUTES = {
   'mes-prets': { label: 'Mes prêts', fn: viewMyLoans },
   'mes-reservations': { label: 'Mes réservations', fn: viewMyReservations },
   profil: { label: 'Mon profil', fn: viewProfile },
+  reglement: { label: 'Règlement', fn: viewRulesPage },
   tableau: { label: 'Tableau de bord', staff: true, fn: viewDashboard },
   prets: { label: 'Prêts / retours', staff: true, fn: viewLoans },
   reservations: { label: 'Réservations', staff: true, fn: viewReservations },
@@ -130,6 +131,8 @@ async function route() {
   if (!S.user) { top.hidden = true; return viewAuth(); }
   if (!S.profile) { top.hidden = true; app(`<div class="card auth"><h1>Profil introuvable</h1><p>Votre compte n’a pas de profil. Contactez la bibliothèque.</p><button data-act="logout">Se déconnecter</button></div>`); return; }
   if (S.profile.status !== 'active') { top.hidden = true; return viewPending(); }
+  if (!S.settingsRows) { try { await loadSettings(); } catch (e) { /* silencieux */ } }
+  if (needsRules()) { top.hidden = true; return viewRulesGate(); }
   top.hidden = false;
   const { name, params } = parseHash();
   let key = name || (isStaff() ? 'tableau' : 'catalogue');
@@ -265,6 +268,49 @@ function drawResults() {
     (r.length > S.shown ? `<div class="pager"><button data-act="more">Afficher plus (${r.length - S.shown} restants)</button></div>` : '');
 }
 
+
+/* ---------- règlement intérieur ---------- */
+const RULES = [
+  ['I. Dispositions générales', [
+    [1, "La bibliothèque CFPE est un service chargé de contribuer aux loisirs, à l'information, à la recherche documentaire, à l'éducation permanente et à l'activité culturelle des collaborateurs du centre."],
+    [2, "L'accès à la bibliothèque et la consultation des documents sont libres et ouverts à tous. Il suffit de contacter les personnes chargées de l’organisation et la gestion de la bibliothèque pour qu’elles puissent noter chaque activité en lien avec les ouvrages."],
+    [3, "Tous les collaborateurs du centre sont invités à contribuer à la gestion de la bibliothèque."]]],
+  ['II. Prêt', [
+    [4, "Tout prêt se fait sous la responsabilité de l'emprunteur. En coordination avec les personnes de l’organisation et la gestion de la bibliothèque."],
+    [5, "Les ouvrages et documents de la bibliothèque peuvent être prêtée à domicile sous la responsabilité de l'emprunteur."],
+    [6, "L'emprunteur peut emprunter 3 documents à la fois pour une durée de 3 semaines. Le prêt peut être prolongé 1 fois pour 3 semaines à condition que les documents n'aient pas été réservés par un autre usager."],
+    [7, "L'emprunteur peut communiquer ses demandes aux personnes chargées de l’organisation de la bibliothèque par le bais d’un document Drive contient tous les ouvrages existant dans la bibliothèque en renseignant les informations nécessaires sur le Drive."]]],
+  ['III. Recommandations et interdictions', [
+    [8, "II est demandé à l’usager de prendre soin des documents empruntés et du matériel mis à leur disposition."],
+    [9, "En cas de retard dans la restitution des documents empruntés, l'emprunteur ne pourra plus emprunter de documents qu’après 3 semaines de suspension."],
+    [10, "En cas de perte ou de détérioration grave d'un document, l’usager doit assurer son remplacement ou le remboursement de sa valeur de rachat."],
+    [11, "Les documents sont exclusivement prêtés pour un usage privé, réservé au centre CFPE. Toute diffusion publique des documents est interdite. Les documents de la bibliothèque ne peuvent être ni vendus ni partagés."],
+    [12, "Les lecteurs sont tenus de respecter le calme à l'intérieur des locaux de la bibliothèque."]]],
+  ['IV. Application du règlement', [
+    [13, "Tout le staff du centre s'engage à se conformer au présent règlement."],
+    [14, "Des infractions graves au règlement ou des négligences répétées peuvent entraîner la suspension temporaire du droit au prêt."],
+    [15, "Les utilisateurs de la bibliothèque sont chargés, sous la gestion et l’organisation des personnes chargées de l’organisation de la bibliothèque, de l'application du présent règlement dont un exemplaire est affiché en permanence dans la bibliothèque."]]]
+];
+const rulesHtml = () => RULES.map(([h, arts]) => `<h2 class="rs">${esc(h)}</h2>` + arts.map(([n, t]) => `<div class="art"><b>Art. ${n}</b><p>${esc(t)}</p></div>`).join('')).join('');
+const needsRules = () => S.profile && 'rules_version' in S.profile && S.settings.rules_version != null && (S.profile.rules_version || 0) < S.settings.rules_version;
+
+function viewRulesGate() {
+  app(`<div class="card" style="max-width:820px;margin:1rem auto"><h1>Règlement intérieur de la bibliothèque</h1>
+    <p class="muted">Avant d’utiliser la bibliothèque, lisez le règlement jusqu’en bas, puis acceptez-le.</p>
+    <div class="rules scroll" id="rulesbox" tabindex="0">${rulesHtml()}</div>
+    <label class="check"><input type="checkbox" id="acc" disabled> J’ai lu et j’accepte le règlement intérieur de la bibliothèque CFPE.</label>
+    <p id="hint" class="small muted">Faites défiler le règlement jusqu’en bas pour pouvoir cocher la case.</p>
+    <div class="row fit"><button class="primary" id="accbtn" data-act="accept-rules" disabled>Accepter et continuer</button><button data-act="logout">Se déconnecter</button></div></div>`);
+  const box = $('#rulesbox'), chk = $('#acc'), btn = $('#accbtn');
+  const check = () => { if (box.scrollTop + box.clientHeight >= box.scrollHeight - 8) { chk.disabled = false; $('#hint').hidden = true; } };
+  box.addEventListener('scroll', check); setTimeout(check, 60);
+  chk.addEventListener('change', () => { btn.disabled = !chk.checked; });
+}
+function viewRulesPage() {
+  const p = S.profile;
+  app(`<h1>Règlement intérieur</h1>${p.rules_accepted_at ? `<p class="muted">Vous avez accepté ce règlement le ${fmtD(p.rules_accepted_at)}.</p>` : ''}<div class="card"><div class="rules">${rulesHtml()}</div></div>`);
+}
+
 /* ---------- espace emprunteur ---------- */
 const dueBadge = (due, ret) => {
   if (ret) return badge('Rendu', 'b-grey');
@@ -294,7 +340,7 @@ function viewProfile() {
   app(`<h1>Mon profil</h1>${susp ? `<div class="banner warn">Votre droit de prêt est suspendu jusqu’au <b>${fmtD(p.suspended_until)}</b> (retard de restitution, Art. 9).</div>` : ''}
   <div class="card" style="max-width:520px"><form data-form="profile"><label>Nom et prénom<input name="full_name" value="${esc(p.full_name)}" required></label>
   <label>Téléphone<input name="phone" type="tel" value="${esc(p.phone || '')}"></label><label>Adresse e-mail<input value="${esc(p.email)}" disabled></label>
-  <label>Rôle<input value="${esc(L.role[p.role])}" disabled></label><p><button class="primary" type="submit">Enregistrer</button></p></form></div>`);
+  <label>Rôle<input value="${esc(L.role[p.role])}" disabled></label>${p.rules_accepted_at ? `<label>Règlement intérieur<input value="Accepté le ${fmtD(p.rules_accepted_at)}" disabled></label>` : ''}<p><button class="primary" type="submit">Enregistrer</button></p></form></div>`);
 }
 
 /* ---------- espace personnel ---------- */
@@ -357,10 +403,10 @@ async function viewReservations() {
 async function viewMembers() {
   const rows = await q(S.sb.from('members_overview').select('*').order('created_at', { ascending: false }));
   app(`<h1>Membres</h1><div class="card"><input type="search" id="mfilter" placeholder="Filtrer par nom ou e-mail…"></div>
-  <div class="tablewrap"><table id="mtable"><tr><th>Nom</th><th>Contact</th><th>Rôle</th><th>Compte</th><th>Prêts</th><th>Suspension</th><th></th></tr>
+  <div class="tablewrap"><table id="mtable"><tr><th>Nom</th><th>Contact</th><th>Rôle</th><th>Compte</th><th>Règlement</th><th>Prêts</th><th>Suspension</th><th></th></tr>
   ${rows.map(m => { const susp = m.suspended_until && daysTo(m.suspended_until) > 0; return `<tr data-s="${esc(norm(m.full_name + ' ' + m.email))}"><td>${esc(m.full_name)}</td><td>${esc(m.email)}<br><span class="small muted">${esc(m.phone || '')}</span></td>
   <td>${isAdmin() && m.id !== S.user.id ? `<select data-role="${m.id}" aria-label="Rôle">${Object.entries(L.role).map(([k, v]) => `<option value="${k}"${m.role === k ? ' selected' : ''}>${v}</option>`).join('')}</select>` : esc(L.role[m.role])}</td>
-  <td>${badge(L.acct[m.status], m.status === 'active' ? 'b-ok' : m.status === 'pending' ? 'b-wait' : 'b-grey')}</td><td>${m.active_loans}${m.overdue_loans ? ` ${badge(m.overdue_loans + ' en retard', 'b-late')}` : ''}</td>
+  <td>${badge(L.acct[m.status], m.status === 'active' ? 'b-ok' : m.status === 'pending' ? 'b-wait' : 'b-grey')}</td><td>${m.rules_accepted_at ? '✓ ' + fmtD(m.rules_accepted_at) : '<span class="muted">—</span>'}</td><td>${m.active_loans}${m.overdue_loans ? ` ${badge(m.overdue_loans + ' en retard', 'b-late')}` : ''}</td>
   <td>${susp ? `${badge('Jusqu’au ' + fmtD(m.suspended_until), 'b-no')} <button class="sm" data-act="clear-susp" data-id="${m.id}">Lever</button>` : '—'}</td>
   <td>${m.id === S.user.id ? '' : m.status !== 'active' ? `<button class="sm good" data-act="member-status" data-id="${m.id}" data-status="active">Valider</button>` : `<button class="sm danger" data-act="member-status" data-id="${m.id}" data-status="rejected">Désactiver</button>`}</td></tr>`; }).join('')}</table></div>`);
   $('#mfilter').addEventListener('input', e => { const t = norm(e.target.value); document.querySelectorAll('#mtable tr[data-s]').forEach(tr => { tr.hidden = !tr.dataset.s.includes(t); }); });
@@ -433,6 +479,7 @@ const ACTIONS = {
   'reset-filters': () => { S.f = { q: '', author: '', publisher: '', theme: '', language: '', type: '', avail: '', sort: 'title' }; S.shown = 50; viewCatalogue(); },
   more: () => { S.shown += 50; drawResults(); },
   close: () => closeModal(),
+  'accept-rules': async b => { if (await act(b, () => rpc('accept_rules'), 'Merci, règlement accepté.')) { S.profile = await q(S.sb.from('profiles').select('*').eq('id', S.user.id).single()); route(); } },
   reserve: async b => {
     const d = S.docs.find(x => String(x.id) === b.dataset.id);
     if (!await confirmBox(`Réserver « ${d.title} » ?`, 'Réserver')) return;
