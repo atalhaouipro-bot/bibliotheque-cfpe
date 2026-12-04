@@ -6,6 +6,6 @@
 // NE METTEZ JAMAIS la clé "service_role" ici.
 // ====================================================================
 window.APP_CONFIG = {
-  SUPABASE_URL: "COLLER_ICI_L_URL_DU_PROJET",
-  SUPABASE_ANON_KEY: "COLLER_ICI_LA_CLE_PUBLISHABLE_OU_ANON"
+  SUPABASE_URL: "https://pijzelbuxihxmspmkgex.supabase.co",
+  SUPABASE_ANON_KEY: "sb_publishable_1Z2sEyZb4CfQ7CPPZefd6g_tg3A1QZZ"
 };
