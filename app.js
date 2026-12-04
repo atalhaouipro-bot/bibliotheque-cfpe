@@ -14,7 +14,7 @@ const L = {
 };
 const PREFIX = { 'Livre': 'LIV', 'Revue': 'REV', 'Livret / fiche pédagogique': 'LPE' };
 
-const S = { sb: null, user: null, profile: null, docs: null, settings: {}, recovery: false,
+const S = { sb: null, user: null, profile: null, docs: null, settings: {}, cmsBrand: null, cmsPages: [], cmsNav: [], cmsRules: [], recovery: false,
   f: { q: '', author: '', publisher: '', theme: '', language: '', type: '', avail: '', sort: 'title' }, shown: 50 };
 
 /* ---------- utilitaires ---------- */
@@ -114,13 +114,15 @@ const ROUTES = {
   reservations: { label: 'Réservations', staff: true, fn: viewReservations },
   membres: { label: 'Membres', staff: true, fn: viewMembers },
   ajouter: { label: 'Ajouter un document', staff: true, fn: viewAddDoc },
-  parametres: { label: 'Paramètres', admin: true, fn: viewSettings },
+  parametres: { label: 'Paramètres du prêt', admin: true, fn: viewSettings },
+  'admin-site': { label: 'Administration du site', admin: true, fn: viewAdminSite },
   journal: { label: 'Journal', staff: true, fn: viewLog }
 };
 
 function renderNav(cur) {
-  const items = Object.entries(ROUTES).filter(([, r]) => (!r.staff || isStaff()) && (!r.admin || isAdmin()));
-  $('#nav').innerHTML = items.map(([k, r]) => `<a href="#/${k}" class="${k === cur ? 'on' : ''}">${esc(r.label)}</a>`).join('');
+  const items = Object.entries(ROUTES).filter(([k, r]) => (!r.staff || isStaff()) && (!r.admin || isAdmin()) && (!S.cmsNav.length || S.cmsNav.find(n => n.route_key === k)?.visible !== false));
+  $('#nav').innerHTML = items.map(([k, r]) => { const n = S.cmsNav.find(x => x.route_key === k); const label = n?.label || r.label; const href = n?.href || '#/' + k; return `<a href="${esc(href)}" class="${k === cur ? 'on' : ''}">${esc(label)}</a>`; }).join('');
+  if (S.cmsBrand) { const b = S.cmsBrand; $('.brand').innerHTML = `${b.logo_url ? `<img src="${esc(b.logo_url)}" alt="" style="width:30px;height:30px;object-fit:contain">` : '<span class="logo">📚</span>'}<span>${esc(b.site_name || 'Bibliothèque CFPE')}</span>`; document.title = b.site_name || 'Bibliothèque CFPE'; document.documentElement.style.setProperty('--navy', b.primary_color || '#1F3864'); document.documentElement.style.setProperty('--blue', b.accent_color || '#2E75B6'); document.documentElement.style.setProperty('--bg', b.background_color || '#F4F6FA'); }
   $('#who').innerHTML = `<span class="name">${esc(S.profile.full_name || S.profile.email)}${isStaff() ? ' · ' + esc(L.role[S.profile.role]) : ''}</span><button class="sm" data-act="logout">Déconnexion</button>`;
 }
 
@@ -132,6 +134,7 @@ async function route() {
   if (!S.profile) { top.hidden = true; app(`<div class="card auth"><h1>Profil introuvable</h1><p>Votre compte n’a pas de profil. Contactez la bibliothèque.</p><button data-act="logout">Se déconnecter</button></div>`); return; }
   if (S.profile.status !== 'active') { top.hidden = true; return viewPending(); }
   if (!S.settingsRows) { try { await loadSettings(); } catch (e) { /* silencieux */ } }
+  if (!S.cmsLoaded) { try { await loadCMSData(); } catch (e) { /* migration CMS facultative avant activation */ } }
   if (needsRules()) { top.hidden = true; return viewRulesGate(); }
   top.hidden = false;
   const { name, params } = parseHash();
@@ -291,7 +294,10 @@ const RULES = [
     [14, "Des infractions graves au règlement ou des négligences répétées peuvent entraîner la suspension temporaire du droit au prêt."],
     [15, "Les utilisateurs de la bibliothèque sont chargés, sous la gestion et l’organisation des personnes chargées de l’organisation de la bibliothèque, de l'application du présent règlement dont un exemplaire est affiché en permanence dans la bibliothèque."]]]
 ];
-const rulesHtml = () => RULES.map(([h, arts]) => `<h2 class="rs">${esc(h)}</h2>` + arts.map(([n, t]) => `<div class="art"><b>Art. ${n}</b><p>${esc(t)}</p></div>`).join('')).join('');
+const rulesHtml = () => {
+  const rows = S.cmsRules.length ? S.cmsRules : RULES.flatMap(([section, arts]) => arts.map(([number, content], i) => ({ section_title: section, article_number: number, content, sort_order: number * 10 })));
+  let last = null; return rows.slice().sort((a,b)=>a.sort_order-b.sort_order).map(r => `${r.section_title !== last ? `<h2 class="rs">${esc(r.section_title)}</h2>` : ''}<div class="art"><b>Art. ${r.article_number}</b><p>${esc(r.content)}</p></div>`).map((html,i)=>{ const rows2=rows.slice().sort((a,b)=>a.sort_order-b.sort_order); if(i===0)return html; return html; }).join('');
+};
 const needsRules = () => S.profile && 'rules_version' in S.profile && S.settings.rules_version != null && (S.profile.rules_version || 0) < S.settings.rules_version;
 
 function viewRulesGate() {
@@ -457,6 +463,30 @@ async function docManage(id) {
 }
 
 /* ---------- paramètres et journal ---------- */
+async function loadCMSData() {
+  const [brand, pages, nav, rules] = await Promise.all([
+    q(S.sb.from('site_settings').select('value').eq('key','main').maybeSingle()),
+    q(S.sb.from('site_pages').select('*').order('sort_order')),
+    q(S.sb.from('site_navigation').select('*').order('sort_order')),
+    q(S.sb.from('site_rules').select('*').order('sort_order'))
+  ]);
+  S.cmsBrand = brand?.value || { site_name:'Bibliothèque CFPE', tagline:'Catalogue, réservation et suivi des prêts', primary_color:'#1F3864', accent_color:'#2E75B6', background_color:'#F4F6FA', logo_url:'' };
+  S.cmsPages = pages || []; S.cmsNav = nav || []; S.cmsRules = rules || []; S.cmsLoaded = true;
+}
+function viewAdminSite() {
+  if (!isAdmin()) return app('<div class="banner err">Accès réservé à l’administrateur.</div>');
+  const b = S.cmsBrand || {};
+  app(`<h1>Administration complète du site</h1><p class="muted">Les changements sont enregistrés dans Supabase et deviennent disponibles sans redéploiement.</p>
+  <div class="tabs"><button data-act="cms-tab" data-tab="brand" class="primary">Identité visuelle</button><button data-act="cms-tab" data-tab="nav">Navigation</button><button data-act="cms-tab" data-tab="pages">Pages</button><button data-act="cms-tab" data-tab="rules">Règlement</button></div>
+  <section id="cms-brand" class="card"><h2>Identité visuelle</h2><form data-form="cms-brand"><label>Nom du site<input name="site_name" required maxlength="100" value="${esc(b.site_name || '')}"></label><label>Sous-titre<input name="tagline" maxlength="180" value="${esc(b.tagline || '')}"></label><label>URL du logo (image publique)<input type="url" name="logo_url" value="${esc(b.logo_url || '')}" placeholder="https://…"></label><div class="grid2"><label>Couleur principale<input type="color" name="primary_color" value="${esc(b.primary_color || '#1F3864')}"></label><label>Couleur secondaire<input type="color" name="accent_color" value="${esc(b.accent_color || '#2E75B6')}"></label></div><label>Couleur de fond<input type="color" name="background_color" value="${esc(b.background_color || '#F4F6FA')}"></label><p><button class="primary" type="submit">Enregistrer l’identité</button></p></form></section>
+  <section id="cms-nav" class="card" hidden><h2>Navigation</h2><p class="small muted">Vous pouvez renommer et masquer les entrées existantes. Les routes métier restent protégées par leurs rôles.</p>${S.cmsNav.map(n=>`<form data-form="cms-nav-row" data-id="${n.id}" class="card"><div class="grid2"><label>Libellé<input name="label" required value="${esc(n.label)}"></label><label>Lien / route<input name="href" required value="${esc(n.href)}"></label></div><label>Ordre<input type="number" name="sort_order" value="${n.sort_order}"></label><label class="check"><input type="checkbox" name="visible" ${n.visible?'checked':''}> Visible dans le menu</label><div class="row fit"><button class="sm primary" type="submit">Enregistrer</button><button class="sm danger" type="button" data-act="cms-delete-nav" data-id="${n.id}">Supprimer</button></div></form>`).join('')}
+  <form data-form="cms-nav-add" class="card"><h3>Ajouter une entrée</h3><label>Clé de route (facultatif)<input name="route_key" placeholder="ex. catalogue"></label><label>Libellé<input name="label" required></label><label>Lien<input name="href" required placeholder="#/catalogue ou https://…"></label><label>Ordre<input name="sort_order" type="number" value="200"></label><label class="check"><input name="visible" type="checkbox" checked> Visible</label><button class="primary" type="submit">Ajouter l’entrée</button></form></section>
+  <section id="cms-pages" class="card" hidden><h2>Pages et contenus</h2>${S.cmsPages.map(p=>`<form data-form="cms-page-row" data-slug="${esc(p.slug)}" class="card"><label>Identifiant (slug)<input name="slug" value="${esc(p.slug)}" required pattern="[a-z0-9]+(-[a-z0-9]+)*"></label><label>Titre<input name="title" value="${esc(p.title)}" required></label><label>Contenu<textarea name="content" rows="6">${esc(p.content)}</textarea></label><label class="check"><input type="checkbox" name="published" ${p.published?'checked':''}> Publiée</label><label>Ordre<input name="sort_order" type="number" value="${p.sort_order}"></label><div class="row fit"><button class="sm primary" type="submit">Enregistrer</button><button class="sm danger" type="button" data-act="cms-delete-page" data-slug="${esc(p.slug)}">Supprimer</button></div></form>`).join('')}
+  <form data-form="cms-page-add" class="card"><h3>Créer une page</h3><label>Identifiant<input name="slug" required pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="presentation"></label><label>Titre<input name="title" required></label><label>Contenu<textarea name="content" rows="6"></textarea></label><label class="check"><input type="checkbox" name="published"> Publiée</label><label>Ordre<input name="sort_order" type="number" value="200"></label><button class="primary" type="submit">Créer la page</button></form></section>
+  <section id="cms-rules" class="card" hidden><h2>Règlement intérieur</h2><p class="small muted">Toute modification du règlement nécessite une nouvelle version pour demander une nouvelle acceptation aux utilisateurs.</p>${S.cmsRules.map(r=>`<form data-form="cms-rule-row" data-id="${r.id}" class="card"><label>Section<input name="section_title" required value="${esc(r.section_title)}"></label><div class="grid2"><label>Numéro d’article<input name="article_number" type="number" min="1" value="${r.article_number}" required></label><label>Ordre<input name="sort_order" type="number" value="${r.sort_order}"></label></div><label>Texte<textarea name="content" rows="3" required>${esc(r.content)}</textarea></label><div class="row fit"><button class="sm primary" type="submit">Enregistrer</button><button class="sm danger" type="button" data-act="cms-delete-rule" data-id="${r.id}">Supprimer</button></div></form>`).join('')}
+  <form data-form="cms-rule-add" class="card"><h3>Ajouter un article</h3><label>Section<input name="section_title" required></label><div class="grid2"><label>Numéro<input name="article_number" type="number" min="1" required></label><label>Ordre<input name="sort_order" type="number" value="200"></label></div><label>Texte<textarea name="content" rows="3" required></textarea></label><button class="primary" type="submit">Ajouter l’article</button></form><p><button class="danger" data-act="cms-bump-rules">Publier une nouvelle version du règlement</button></p></section>`);
+}
+async function refreshCMS() { await loadCMSData(); viewAdminSite(); }
 async function viewSettings() {
   await loadSettings();
   app(`<h1>Paramètres du prêt</h1><p class="muted">Ces valeurs s’appliquent immédiatement à tous les prêts et réservations.</p>
@@ -473,6 +503,11 @@ async function viewLog() {
 
 /* ---------- actions ---------- */
 const ACTIONS = {
+  'cms-tab': b => { ['brand','nav','pages','rules'].forEach(k => { const el=$('#cms-'+k); if(el) el.hidden=k!==b.dataset.tab; }); document.querySelectorAll('[data-act="cms-tab"]').forEach(x=>x.classList.toggle('primary',x===b)); },
+  'cms-delete-nav': async b => { if(await confirmBox('Supprimer cette entrée du menu ?','Supprimer')) await act(b,()=>q(S.sb.from('site_navigation').delete().eq('id',b.dataset.id)),'Entrée supprimée.').then(async ok=>{if(ok)await refreshCMS();}); },
+  'cms-delete-page': async b => { if(await confirmBox('Supprimer cette page ?','Supprimer')) await act(b,()=>q(S.sb.from('site_pages').delete().eq('slug',b.dataset.slug)),'Page supprimée.').then(async ok=>{if(ok)await refreshCMS();}); },
+  'cms-delete-rule': async b => { if(await confirmBox('Supprimer cet article ?','Supprimer')) await act(b,()=>q(S.sb.from('site_rules').delete().eq('id',b.dataset.id)),'Article supprimé.').then(async ok=>{if(ok)await refreshCMS();}); },
+  'cms-bump-rules': async b => { if(await confirmBox('Publier une nouvelle version ? Tous les utilisateurs devront accepter à nouveau le règlement.','Publier')) { const next=(Number(S.settings.rules_version)||0)+1; await act(b,()=>q(S.sb.from('settings').update({value:next}).eq('key','rules_version')),'Nouvelle version publiée.').then(async ok=>{if(ok){await loadSettings();toast('Version du règlement : '+next);}}); } },
   logout: async () => { await S.sb.auth.signOut(); S.user = null; S.profile = null; S.docs = null; location.hash = ''; route(); },
   'auth-tab': (b, e) => { e.preventDefault(); viewAuth(b.dataset.tab); },
   'refresh-profile': async () => { const { data } = await S.sb.auth.getSession(); await onSession(data.session, 'INITIAL'); },
@@ -501,6 +536,13 @@ const ACTIONS = {
 };
 
 const FORMS = {
+  'cms-brand': async (f,b) => { const value={site_name:f.site_name.value.trim(),tagline:f.tagline.value.trim(),logo_url:f.logo_url.value.trim(),primary_color:f.primary_color.value,accent_color:f.accent_color.value,background_color:f.background_color.value}; if(await act(b,()=>q(S.sb.from('site_settings').upsert({key:'main',value,updated_at:new Date().toISOString(),updated_by:S.user.id})),'Identité visuelle enregistrée.')) { S.cmsBrand=value; renderNav(parseHash().name); viewAdminSite(); } },
+  'cms-nav-row': async (f,b) => { const row={label:f.label.value.trim(),href:f.href.value.trim(),sort_order:Number(f.sort_order.value)||0,visible:f.visible.checked}; if(await act(b,()=>q(S.sb.from('site_navigation').update(row).eq('id',f.dataset.id)),'Entrée mise à jour.')) await refreshCMS(); },
+  'cms-nav-add': async (f,b) => { const row={route_key:f.route_key.value.trim()||null,label:f.label.value.trim(),href:f.href.value.trim(),sort_order:Number(f.sort_order.value)||0,visible:f.visible.checked}; if(await act(b,()=>q(S.sb.from('site_navigation').insert(row)),'Entrée ajoutée.')) await refreshCMS(); },
+  'cms-page-row': async (f,b) => { const row={slug:f.slug.value.trim(),title:f.title.value.trim(),content:f.content.value,published:f.published.checked,sort_order:Number(f.sort_order.value)||0,updated_at:new Date().toISOString(),updated_by:S.user.id}; if(row.slug!==f.dataset.slug) return toast('Pour renommer le slug, créez la nouvelle page puis supprimez l’ancienne.','err'); if(await act(b,()=>q(S.sb.from('site_pages').update(row).eq('slug',f.dataset.slug)),'Page mise à jour.')) await refreshCMS(); },
+  'cms-page-add': async (f,b) => { const row={slug:f.slug.value.trim(),title:f.title.value.trim(),content:f.content.value,published:f.published.checked,sort_order:Number(f.sort_order.value)||0,updated_by:S.user.id}; if(await act(b,()=>q(S.sb.from('site_pages').insert(row)),'Page créée.')) await refreshCMS(); },
+  'cms-rule-row': async (f,b) => { const row={section_title:f.section_title.value.trim(),article_number:Number(f.article_number.value),sort_order:Number(f.sort_order.value)||0,content:f.content.value.trim()}; if(await act(b,()=>q(S.sb.from('site_rules').update(row).eq('id',f.dataset.id)),'Article mis à jour.')) await refreshCMS(); },
+  'cms-rule-add': async (f,b) => { const row={section_title:f.section_title.value.trim(),article_number:Number(f.article_number.value),sort_order:Number(f.sort_order.value)||0,content:f.content.value.trim()}; if(await act(b,()=>q(S.sb.from('site_rules').insert(row)),'Article ajouté.')) await refreshCMS(); },
   login: async (f, b) => { const ok = await act(b, async () => { const { error } = await S.sb.auth.signInWithPassword({ email: f.email.value.trim(), password: f.password.value }); if (error) throw error; }); if (ok) location.hash = ''; },
   signup: (f, b) => act(b, async () => {
     const { data, error } = await S.sb.auth.signUp({ email: f.email.value.trim(), password: f.password.value, options: { data: { full_name: f.full_name.value.trim(), phone: f.phone.value.trim() } } });
