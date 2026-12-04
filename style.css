@@ -73,3 +73,15 @@ dialog::backdrop{background:rgba(15,25,45,.5)}
 .check input{width:auto;margin-top:.25rem}
 
 [hidden]{display:none!important}
+
+
+/* Administration du CMS */
+#app .tabs{display:flex;gap:.35rem;flex-wrap:wrap;margin:1rem 0}
+#app .tabs button{flex:1 1 auto}
+#app section.card[hidden]{display:none}
+#app section.card>h2{margin-top:.2rem}
+#app form.card{background:#fbfcfe;border-color:#e7ebf2}
+#app textarea{resize:vertical;min-height:5rem}
+#app input[type=color]{height:2.7rem;padding:.2rem;cursor:pointer}
+#app .cms-page-content{white-space:normal;line-height:1.8;overflow-wrap:anywhere}
+@media(max-width:640px){#app .tabs button{flex-basis:calc(50% - .35rem)}}
